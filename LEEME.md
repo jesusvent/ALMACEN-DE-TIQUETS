@@ -39,6 +39,10 @@ Si no se indica la garantía, se aplica la ley española (art. 120 del RDL 1/200
 
 Con una frase, hablando o escribiendo: «búscame un suéter comprado en Navidad desde 2026», «la mirilla electrónica que no sé cuándo compré». Busca en el producto, en todos los artículos leídos del ticket, en la tienda y en lo que se dijo al guardarlo. Primero salen los que coinciden y después los relacionados.
 
+## Excel
+
+«Descargar todo en Excel» guarda en el dispositivo un archivo con todos los tickets y sus fotos, en cualquier momento. En ordenador y Android va a la carpeta Descargas; en iPhone y iPad se elige «Guardar en Archivos». Es una copia de ese momento: no se actualiza sola.
+
 ## Límites
 
 - El plan gratuito de Supabase da 500 MB de datos y 1 GB de fotos para todas las familias juntas, y se pausa tras una semana sin uso (se reactiva desde su web).

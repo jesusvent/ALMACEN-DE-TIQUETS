@@ -149,8 +149,11 @@ async function verLista() {
       tickets.length > 0 && hayVoz && mic,
       tickets.length > 0 && h('form', { role: 'search', onsubmit: (e) => { e.preventDefault(); entrada.blur(); lanzar(); } }, h('label', {}, 'Buscar un artículo', entrada)),
       tickets.length > 0 && h('label', {}, 'Mostrar', filtro),
+      tickets.length > 0 && h('div', {}, boton('Descargar todo en Excel', (e) => {
+        const b = e.currentTarget;
+        ocupar(b, 'Preparando Excel…', () => descargar(tickets, b));
+      })),
       zona,
-      tickets.length > 0 && boton('Descargar Excel', (e) => ocupar(e.currentTarget, 'Preparando Excel…', () => descargar(tickets))),
       h('div', { className: 'fijo' }, elegirFoto())].filter(Boolean));
   pintar();
 }
@@ -165,7 +168,7 @@ function elegirFoto() {
   return [input, h('label', { htmlFor: 'foto', className: 'b p' }, 'Añadir foto de un ticket')];
 }
 
-async function descargar(tickets) {
+async function descargar(tickets, b) {
   const { datos: bytes, sinFoto } = await crearExcel(tickets, async (t) => {
     const blob = await datos.foto(t);
     const b = await createImageBitmap(blob);
@@ -175,13 +178,20 @@ async function descargar(tickets) {
   });
   const f = new File([bytes], `tickets-${hoyLocal()}.xlsx`, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   if (sinFoto) avisar(`${sinFoto} ${sinFoto === 1 ? 'foto no se ha podido' : 'fotos no se han podido'} incluir.`);
-  // En iPhone, una app instalada no descarga bien: se usa el menú de compartir.
-  if (/iPhone|iPad/.test(navigator.userAgent) && navigator.canShare?.({ files: [f] })) {
-    try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  // En iPhone y iPad se guarda desde el menú de compartir («Guardar en Archivos»). Solo se abre justo después
+  // de un toque y preparar el Excel tarda, así que se ofrece un segundo botón.
+  const esApple = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (esApple && navigator.canShare?.({ files: [f] })) {
+    b.parentElement.querySelector('.listo')?.remove();
+    b.after(boton('Excel listo: toca para guardarlo', async () => {
+      try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') avisar('No se ha podido guardar. Inténtalo otra vez.'); }
+    }, 'p listo'));
+    return;
   }
   const url = URL.createObjectURL(f);
   h('a', { href: url, download: f.name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+  if (!sinFoto) avisar('Excel descargado. Búscalo en la carpeta Descargas.');
 }
 
 // --- Voz --------------------------------------------------------------------------
