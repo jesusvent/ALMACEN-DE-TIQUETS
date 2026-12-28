@@ -30,7 +30,10 @@ function almacenLocal() {
       const previo = foto ? null : await op('readonly', (s) => s.get(t.id));
       await op('readwrite', (s) => s.put({ ...t, foto: foto ?? previo?.foto }));
     },
-    borrar: (t) => op('readwrite', (s) => s.delete(t.id)),
+    async borrar(t) {
+      const suyas = (await op('readonly', (s) => s.getAll())).filter((d) => d.compra_id === t.id);
+      await op('readwrite', (s) => { suyas.forEach((d) => s.put({ ...d, compra_id: null })); return s.delete(t.id); });
+    },
     foto: async (t) => (await op('readonly', (s) => s.get(t.id))).foto,
   };
 }

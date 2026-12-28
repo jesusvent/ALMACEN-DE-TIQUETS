@@ -1,9 +1,9 @@
 import { datos, enNube, mensajeError } from './datos.js';
-import { CATEGORIAS, PAGOS, camposQueFaltan, estadoGarantia, fechaES, hoyLocal, resolverGarantia, textoMeses } from './logica.js';
+import { CATEGORIAS, PAGOS, REEMBOLSOS, camposQueFaltan, devueltaDelTodo, esDevolucion, estadoGarantia, euros, fechaES, hoyLocal, reembolsado, relacionar, resolverGarantia, textoMeses } from './logica.js';
 import { escuchar, hayVoz } from './voz.js';
 import { analizar, prepararLector } from './lectura.js';
 import { crearExcel } from './excel.js';
-import { buscar, describir, interpretarBusqueda } from './busqueda.js';
+import { articuloPariente, articulosDe, buscar, comprasPosibles, describir, interpretarBusqueda, mismoArticulo } from './busqueda.js';
 
 const vista = document.getElementById('vista');
 const nav = document.getElementById('nav');
@@ -74,7 +74,7 @@ async function verLista() {
   pantalla('lista', h('p', { className: 'suave' }, 'Cargando tickets…'));
   const mio = turno;
   let tickets;
-  try { tickets = await datos.listar(); } catch (e) {
+  try { tickets = relacionar(await datos.listar()); } catch (e) {
     if (mio === turno) vista.replaceChildren(h('p', {}, mensajeError(e)), boton('Reintentar', verLista));
     return;
   }
@@ -87,19 +87,24 @@ async function verLista() {
   const fila = (t) => {
     const e = estadoGarantia(t, hoy);
     return h('li', {}, h('button', { type: 'button', onclick: () => verFicha(t) },
-      h('strong', {}, t.producto),
-      h('span', { className: 'num' }, t.importe != null ? `${Number(t.importe).toFixed(2).replace('.', ',')} €` : ''),
+      h('strong', {}, esDevolucion(t) ? `Devolución: ${t.producto}` : t.producto),
+      h('span', { className: 'num' }, t.importe != null ? `${esDevolucion(t) ? '−' : ''}${euros(t.importe)}` : ''),
       h('span', { className: 'suave' }, `${t.comercio}, ${fechaES(t.fecha_compra)}`),
-      h('span', { className: `suave num ${e.clase}` }, e.texto)));
+      h('span', { className: `suave num ${e.clase}` }, e.texto),
+      t.devoluciones?.length > 0 && !devueltaDelTodo(t) && h('span', { className: 'suave parte' }, `Devuelto en parte: ${t.devoluciones.map((d) => `${d.producto} (${fechaES(d.fecha_compra)})`).join('; ')}`)));
   };
   const grupo = (titulo, l) => (l.length ? [titulo && h('h3', {}, titulo), h('ul', { className: 'lista' }, l.map(fila))] : []);
   const texto = (x) => h('p', { className: 'suave' }, x);
   const pintar = () => {
-    const base = filtro.value === 'todos' ? tickets : tickets.filter((t) => ['ok', 'pronto'].includes(estadoGarantia(t, hoy).clase));
+    const base = tickets.filter({
+      todos: () => true,
+      garantia: (t) => ['ok', 'pronto'].includes(estadoGarantia(t, hoy).clase),
+      devoluciones: (t) => esDevolucion(t) || t.devoluciones.length > 0,
+    }[filtro.value]);
     const frase = entrada.value.trim();
     let nodos;
     if (!tickets.length) nodos = [texto('Todavía no hay tickets. Haz una foto al primero y cuenta de qué es.')];
-    else if (!frase) nodos = base.length ? grupo('', base) : [texto('No hay tickets en garantía.')];
+    else if (!frase) nodos = base.length ? grupo('', base) : [texto(filtro.value === 'garantia' ? 'No hay tickets en garantía.' : 'No hay ninguna devolución.')];
     else {
       const c = criterios || interpretarBusqueda(frase, hoy);
       const r = buscar(base, c, hoy);
@@ -122,7 +127,7 @@ async function verLista() {
     pintar();
   };
   const entrada = h('input', { type: 'search', enterKeyHint: 'search', placeholder: 'Suéter comprado en Navidad', oninput: () => { criterios = null; pintar(); } });
-  const filtro = h('select', { onchange: pintar }, h('option', { value: 'todos' }, 'Todos los tickets'), h('option', { value: 'garantia' }, 'Solo en garantía'));
+  const filtro = h('select', { onchange: pintar }, h('option', { value: 'todos' }, 'Todos los tickets'), h('option', { value: 'garantia' }, 'Solo en garantía'), h('option', { value: 'devoluciones' }, 'Compras con devolución'));
   let oido = null;
   const mic = boton('Buscar hablando', () => {
     if (oido) { oido.parar(); return; }
@@ -154,18 +159,18 @@ async function verLista() {
         ocupar(b, 'Preparando Excel…', () => descargar(tickets, b));
       })),
       zona,
-      h('div', { className: 'fijo' }, elegirFoto())].filter(Boolean));
+      h('div', { className: 'fijo' }, elegirFoto('foto', 'Añadir foto de un ticket', verNuevo))].filter(Boolean));
   pintar();
 }
 
-function elegirFoto() {
-  const input = h('input', { type: 'file', accept: 'image/*', id: 'foto', onchange: async () => {
+function elegirFoto(id, etiqueta, alElegir) {
+  const input = h('input', { type: 'file', accept: 'image/*', id, onchange: async () => {
     const f = input.files[0];
     input.value = '';
     if (!f) return;
-    try { verNuevo(await reducirFoto(f)); } catch (e) { avisar(mensajeError(e)); }
+    try { alElegir(await reducirFoto(f)); } catch (e) { avisar(mensajeError(e)); }
   } });
-  return [input, h('label', { htmlFor: 'foto', className: 'b p' }, 'Añadir foto de un ticket')];
+  return [input, h('label', { htmlFor: id, className: 'b p' }, etiqueta)];
 }
 
 async function descargar(tickets, b) {
@@ -230,41 +235,56 @@ function bloqueVoz(valor, etiqueta) {
 }
 
 // --- Ticket nuevo --------------------------------------------------------------------
-function verNuevo(foto, vozPrevia = '') {
+/** Con compra, la foto es del ticket de devolución de esa compra. */
+function verNuevo(foto, vozPrevia = '', compra = null) {
   pantalla('');
   prepararLector(); // se va cargando mientras se habla
   const img = h('img', { className: 'foto', alt: 'Foto del ticket' });
   ponerFoto(img, foto);
   const voz = bloqueVoz(vozPrevia, 'Lo que has dicho (puedes corregirlo)');
   vista.append(
-    h('h2', {}, 'Cuéntame este ticket'), img,
-    h('p', {}, 'Por ejemplo: «Es una lavadora del MediaMarkt, pagada con la Visa de débito, con tres años de garantía».'),
+    h('h2', {}, compra ? 'Cuéntame la devolución' : 'Cuéntame este ticket'), img,
+    h('p', {}, compra ? `Di qué has devuelto de la compra del ${fechaES(compra.fecha_compra)} en ${compra.comercio}. Por ejemplo: «He devuelto la bufanda».`
+      : 'Por ejemplo: «Es una lavadora del MediaMarkt, pagada con la Visa de débito, con tres años de garantía». Si es una devolución: «He devuelto la bufanda de Zara».'),
     ...voz.nodos,
     boton('Continuar', async (e) => {
       const b = e.currentTarget;
       const mio = turno;
       await ocupar(b, 'Preparando la lectura…', async () => {
         const dicho = await voz.leer();
-        const { sinLeer, ...r } = await analizar(foto, dicho, hoyLocal(), (p) => { b.textContent = `Leyendo el ticket… ${Math.round(p * 100)} %`; });
+        const { sinLeer, ...r } = await analizar(foto, dicho, hoyLocal(), (p) => { b.textContent = `Leyendo el ticket… ${Math.round(p * 100)} %`; }, Boolean(compra));
         if (mio !== turno) return;
-        verFicha({ ...r, transcripcion: dicho }, foto);
+        verFicha({ ...r, transcripcion: dicho, ...(compra && { compra_id: compra.id }) }, foto);
         if (sinLeer) avisar('No he podido leer la foto. Completa los datos a mano o hablando.');
       });
     }, 'p'),
-    boton('Cancelar', verLista));
+    boton('Cancelar', () => (compra ? verFicha(compra) : verLista())));
 }
 
 // --- Ficha: revisar uno nuevo o cambiar uno guardado --------------------------------------
-function verFicha(t, fotoNueva = null) {
-  pantalla('');
+const opciones = (o, vacio) => [vacio && h('option', { value: '' }, vacio), ...Object.entries(o).map(([v, x]) => h('option', { value: v }, x))].filter(Boolean);
+const aNumero = (x) => (x.trim() === '' ? null : Number(x.trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')));
+
+function fotoDe(t, fotoNueva) {
   const img = h('img', { className: 'foto', alt: 'Foto del ticket' });
   if (fotoNueva) ponerFoto(img, fotoNueva);
   else {
     const mio = turno;
     datos.foto(t).then((b) => { if (mio === turno) ponerFoto(img, b); }).catch(() => { img.alt = 'No se ha podido cargar la foto'; });
   }
+  return img;
+}
+const botonBorrar = (t) => boton('Borrar ticket', (e) => {
+  const queda = t.devoluciones?.length ? ' Sus tickets de devolución se conservan, pero sin relacionar.' : '';
+  if (confirm(`¿Borrar «${t.producto}» y su foto? No se puede deshacer.${queda}`)) {
+    ocupar(e.currentTarget, 'Borrando…', async () => { await datos.borrar(t); avisar('Ticket borrado.'); verLista(); });
+  }
+}, 'r');
 
-  const opciones = (o, vacio) => [vacio && h('option', { value: '' }, vacio), ...Object.entries(o).map(([v, x]) => h('option', { value: v }, x))].filter(Boolean);
+function verFicha(t, fotoNueva = null) {
+  if (esDevolucion(t)) { verDevolucion(t, fotoNueva); return; }
+  pantalla('');
+  const img = fotoDe(t, fotoNueva);
   const c = {
     producto: h('input', { value: t.producto || '', maxLength: 200 }),
     articulos: h('textarea', { rows: 2, value: (t.articulos || []).join(', '), placeholder: 'Separados por comas' }),
@@ -285,7 +305,7 @@ function verFicha(t, fotoNueva = null) {
   const leer = () => {
     const base = {
       producto: c.producto.value.trim(), articulos: c.articulos.value.split(/,(?!\d)|\n/).map((x) => x.trim()).filter(Boolean), comercio: c.comercio.value.trim(), fecha_compra: c.fecha_compra.value || null,
-      importe: c.importe.value.trim() === '' ? null : Number(c.importe.value.trim().replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')),
+      importe: aNumero(c.importe.value),
       forma_pago: c.forma_pago.value || null,
       tipo_tarjeta: c.forma_pago.value === 'tarjeta' ? c.tipo_tarjeta.value.trim() || null : null,
       categoria: c.categoria.value,
@@ -312,7 +332,7 @@ function verFicha(t, fotoNueva = null) {
     if (base.garantia_indicada_meses !== null && !(Number.isInteger(base.garantia_indicada_meses) && base.garantia_indicada_meses >= 0 && base.garantia_indicada_meses <= 600)) { avisar('Revisa los meses de garantía.'); return; }
     const { aviso: _aviso, ...garantia } = g;
     await ocupar(guardar, 'Guardando…', async () => {
-      await datos.guardar({ id: t.id || crypto.randomUUID(), ...base, ...garantia, transcripcion: t.transcripcion || null }, fotoNueva);
+      await datos.guardar({ id: t.id || crypto.randomUUID(), tipo: 'compra', compra_id: null, devuelto_todo: false, ...base, ...garantia, transcripcion: t.transcripcion || null }, fotoNueva);
       avisar('Ticket guardado.');
       verLista();
     });
@@ -326,12 +346,135 @@ function verFicha(t, fotoNueva = null) {
   form.append(guardar);
   vista.append(...[h('h2', {}, fotoNueva ? 'Comprueba los datos' : 'Ticket'), img, faltan,
     fotoNueva && h('p', { className: 'suave' }, 'La lectura automática puede fallar: compara la fecha y el importe con la foto.'),
+    !fotoNueva && zonaDevoluciones(t),
     fotoNueva && boton('Completar hablando', () => verNuevo(fotoNueva, t.transcripcion)), form,
-    !fotoNueva && boton('Borrar ticket', (e) => {
-      if (confirm(`¿Borrar «${t.producto}» y su foto? No se puede deshacer.`)) {
-        ocupar(e.currentTarget, 'Borrando…', async () => { await datos.borrar(t); avisar('Ticket borrado.'); verLista(); });
-      }
-    }, 'r'),
+    !t.devoluciones?.length && boton('Es el ticket de una devolución', () => verDevolucion({ ...t, tipo: 'devolucion', sinRevisar: true }, fotoNueva)),
+    !fotoNueva && botonBorrar(t),
+    boton(fotoNueva ? 'Descartar' : 'Volver', verLista)].filter(Boolean));
+  refrescar();
+}
+
+// --- Devoluciones ---------------------------------------------------------------------------
+/** En la ficha de una compra: qué se devolvió, cuándo y cuánto se recuperó. */
+function zonaDevoluciones(t) {
+  const l = t.devoluciones || [];
+  return h('section', {},
+    l.length > 0 && h('h3', {}, devueltaDelTodo(t) ? 'Compra devuelta' : 'Devuelto en parte'),
+    l.length > 0 && h('ul', { className: 'lista' }, l.map((d) => h('li', {}, h('button', { type: 'button', onclick: () => verFicha(d) },
+      h('strong', {}, d.producto), h('span', { className: 'num' }, euros(d.importe)),
+      h('span', { className: 'suave' }, `Devuelto el ${fechaES(d.fecha_compra)}`), h('span', { className: 'suave num' }, 'Ver ticket'))))),
+    l.length > 0 && h('p', { className: 'suave' }, `Reembolsado ${euros(reembolsado(t))}${t.importe != null ? ` de ${euros(t.importe)}` : ''}.`),
+    !devueltaDelTodo(t) && elegirFoto('foto-devolucion', 'Añadir ticket de devolución', (foto) => verNuevo(foto, '', t)));
+}
+
+async function verDevolucion(t, fotoNueva = null) {
+  pantalla('', h('p', { className: 'suave' }, 'Cargando…'));
+  const mio = turno;
+  let tickets;
+  try { tickets = relacionar(await datos.listar()); } catch (e) {
+    if (mio === turno) vista.replaceChildren(h('p', {}, mensajeError(e)), boton('Reintentar', () => verDevolucion(t, fotoNueva)));
+    return;
+  }
+  if (mio !== turno) return;
+  const nueva = Boolean(fotoNueva || t.sinRevisar); // aún hay que emparejar los artículos leídos con los de la compra
+  const { compras, segura } = comprasPosibles(t, tickets);
+  const fijada = tickets.find((x) => x.id === t.compra_id);
+  if (fijada && !compras.includes(fijada)) compras.unshift(fijada);
+  const elegida = fijada || (nueva && segura ? compras[0] : null);
+
+  const c = {
+    compra: h('select', { onchange: () => { pintarArticulos(true); if (laCompra()) c.comercio.value = laCompra().comercio; } }, h('option', { value: '' }, 'Sin relacionar con ninguna compra'),
+      compras.map((x) => h('option', { value: x.id }, `${fechaES(x.fecha_compra)}, ${x.comercio}: ${x.producto}`))),
+    otros: h('input', { maxLength: 400, placeholder: 'Separados por comas' }),
+    fecha: h('input', { type: 'date', value: t.fecha_compra || '', max: hoyLocal() }),
+    importe: h('input', { inputMode: 'decimal', value: t.importe != null ? String(t.importe).replace('.', ',') : '' }),
+    comercio: h('input', { value: (nueva && elegida?.comercio) || t.comercio || '', maxLength: 200 }),
+    forma: h('select', {}, opciones(REEMBOLSOS, 'Sin indicar')),
+    tarjeta: h('input', { value: t.tipo_tarjeta || '', maxLength: 60, placeholder: 'Visa débito…' }),
+    todo: h('input', { type: 'checkbox', checked: Boolean(t.devuelto_todo) }),
+  };
+  c.compra.value = elegida?.id || '';
+  c.forma.value = t.forma_pago || '';
+  let todoAMano = !nueva; // si no se ha tocado, se marca solo cuando lo reembolsado cubre toda la compra
+  const zonaArticulos = h('fieldset', {});
+  const cajaTarjeta = h('label', {}, 'Tarjeta donde se devuelve', c.tarjeta);
+  const cajaTodo = h('label', { className: 'casilla' }, c.todo, 'Con esto queda devuelta toda la compra');
+  const resumen = h('p', { className: 'nota' });
+  const laCompra = () => compras.find((x) => x.id === c.compra.value) || null;
+
+  const pintarArticulos = (cambiada = false) => {
+    const compra = laCompra();
+    const lista = compra ? articulosDe(compra) : [];
+    const leidos = t.articulos || [];
+    let marcados;
+    let sueltos = [];
+    if (!nueva && !cambiada) {
+      marcados = lista.filter((a) => leidos.includes(a));
+      sueltos = leidos.filter((a) => !lista.includes(a));
+    } else {
+      const nombre = t.dicho ?? t.producto;
+      marcados = lista.filter((a) => leidos.some((x) => mismoArticulo(a, x)));
+      if (!marcados.length && nombre) marcados = lista.filter((a) => mismoArticulo(a, nombre));
+      if (!marcados.length && nombre) marcados = lista.filter((a) => articuloPariente(a, nombre));
+      if (!marcados.length && lista.length === 1) marcados = lista;
+      if (!marcados.length) sueltos = nombre ? [nombre] : leidos;
+    }
+    c.otros.value = sueltos.join(', ');
+    zonaArticulos.replaceChildren(h('legend', {}, 'Qué se ha devuelto'),
+      ...lista.map((a) => h('label', { className: 'casilla' }, h('input', { type: 'checkbox', value: a, name: 'articulo', checked: marcados.includes(a) }), a)),
+      h('label', {}, lista.length ? 'Otro artículo' : 'Artículos devueltos', c.otros));
+  };
+  const leer = () => ({
+    articulos: [...[...zonaArticulos.querySelectorAll('[name=articulo]:checked')].map((x) => x.value), ...c.otros.value.split(/,(?!\d)/).map((x) => x.trim()).filter(Boolean)],
+    fecha_compra: c.fecha.value || null, importe: aNumero(c.importe.value), comercio: c.comercio.value.trim(),
+    forma_pago: c.forma.value || null, tipo_tarjeta: c.forma.value === 'tarjeta' ? c.tarjeta.value.trim() || null : null,
+  });
+  const refrescar = () => {
+    const d = leer();
+    const compra = laCompra();
+    const otras = compra ? compra.devoluciones.filter((x) => x.id !== t.id) : [];
+    const total = Math.round((reembolsado({ devoluciones: otras }) + (d.importe || 0)) * 100) / 100;
+    if (!todoAMano) c.todo.checked = Boolean(compra && Number(compra.importe) > 0 && total >= Number(compra.importe));
+    cajaTodo.hidden = !compra;
+    cajaTarjeta.hidden = d.forma_pago !== 'tarjeta';
+    resumen.textContent = !compra ? 'Elige la compra a la que pertenece. Si aún no la has guardado, guarda esto así y relaciónalo más tarde.'
+      : [`Compra del ${fechaES(compra.fecha_compra)} en ${compra.comercio}${compra.importe != null ? `, ${euros(compra.importe)}` : ''}.`,
+        ...otras.map((x) => `Ya se devolvió ${x.producto} el ${fechaES(x.fecha_compra)}.`),
+        compra.importe != null && total > Number(compra.importe) && `Ojo: lo reembolsado (${euros(total)}) supera lo que costó.`].filter(Boolean).join(' ');
+  };
+  pintarArticulos();
+  c.todo.addEventListener('change', () => { todoAMano = true; });
+
+  const guardar = h('button', { className: 'b p' }, fotoNueva ? 'Guardar devolución' : 'Guardar cambios');
+  const form = h('form', { noValidate: true, oninput: refrescar, onchange: refrescar, onsubmit: async (e) => {
+    e.preventDefault();
+    const d = leer();
+    const compra = laCompra();
+    if (!d.articulos.length) { avisar('Indica qué se ha devuelto.'); return; }
+    if (!d.fecha_compra || !d.comercio) { avisar('Hacen falta la fecha de la devolución y la tienda.'); return; }
+    if (d.fecha_compra > hoyLocal()) { avisar('La fecha de la devolución no puede ser futura.'); return; }
+    if (compra && d.fecha_compra < compra.fecha_compra) { avisar('La devolución no puede ser anterior a la compra. Revisa la fecha.'); return; }
+    if (d.importe === null || !(d.importe >= 0 && d.importe < 1e8)) { avisar('Revisa el importe reembolsado.'); return; }
+    await ocupar(guardar, 'Guardando…', async () => {
+      await datos.guardar({
+        id: t.id || crypto.randomUUID(), tipo: 'devolucion', compra_id: compra?.id || null, devuelto_todo: Boolean(compra && c.todo.checked),
+        producto: d.articulos.join(', '), ...d, categoria: 'sin_garantia', garantia_indicada_meses: null,
+        tiene_garantia: false, garantia_meses: 0, garantia_origen: 'ninguna', garantia_hasta: null, transcripcion: t.transcripcion || null,
+      }, fotoNueva);
+      avisar(compra ? 'Devolución guardada y unida a su compra.' : 'Devolución guardada, sin relacionar.');
+      verLista();
+    });
+  } },
+  h('label', {}, 'Compra a la que pertenece', c.compra), resumen, zonaArticulos,
+  h('div', { className: 'dos' }, h('label', {}, 'Fecha de devolución', c.fecha), h('label', {}, 'Reembolso (€)', c.importe)),
+  cajaTodo, h('label', {}, 'Tienda', c.comercio), h('label', {}, 'Cómo te lo han devuelto', c.forma), cajaTarjeta, guardar);
+
+  vista.replaceChildren(...[h('h2', {}, fotoNueva ? 'Comprueba la devolución' : 'Devolución'), fotoDe(t, fotoNueva),
+    nueva && h('p', { className: 'suave' }, `${elegida && !fijada ? 'He buscado la compra a la que pertenece: comprueba que es esa. ' : ''}Compara la fecha y el importe con la foto.`),
+    !nueva && fijada && boton('Ver el ticket de compra', () => verFicha(fijada)),
+    fotoNueva && boton('Completar hablando', () => verNuevo(fotoNueva, t.transcripcion, fijada)), form,
+    !fijada && boton('No es una devolución, es una compra', () => verFicha({ ...t, tipo: 'compra', categoria: null }, fotoNueva)),
+    !fotoNueva && !t.sinRevisar && botonBorrar(t),
     boton(fotoNueva ? 'Descartar' : 'Volver', verLista)].filter(Boolean));
   refrescar();
 }

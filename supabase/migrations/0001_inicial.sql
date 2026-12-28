@@ -30,13 +30,17 @@ create table public.tickets (
   familia_id uuid not null references public.familias(id) on delete cascade,
   creado_por uuid default auth.uid() references auth.users(id) on delete set null,
   creado_en timestamptz not null default now(),
+  -- Una devolución es otro ticket: fecha_compra es el día en que se devolvió e importe lo reembolsado.
+  tipo text not null default 'compra' check (tipo in ('compra','devolucion')),
+  compra_id uuid,
+  devuelto_todo boolean not null default false,
   producto text not null,
   articulos text[] not null default '{}',
   categoria text not null check (categoria in ('bien_nuevo','segunda_mano','contenido_digital','sin_garantia')),
   comercio text not null,
   fecha_compra date not null,
   importe numeric(10,2),
-  forma_pago text check (forma_pago in ('tarjeta','efectivo')),
+  forma_pago text check (forma_pago in ('tarjeta','efectivo') or (forma_pago = 'vale' and tipo = 'devolucion')),
   tipo_tarjeta text,
   garantia_indicada_meses int check (garantia_indicada_meses between 0 and 600),
   tiene_garantia boolean not null,
@@ -44,8 +48,14 @@ create table public.tickets (
   garantia_origen text not null check (garantia_origen in ('indicada','legal','ninguna')),
   garantia_hasta date,
   transcripcion text,
-  foto_ruta text not null
+  foto_ruta text not null,
+  unique (id, familia_id),
+  check (tipo = 'devolucion' or (compra_id is null and not devuelto_todo)),
+  check (compra_id <> id),
+  -- La compra tiene que ser de la misma familia. Si se borra, la devolución se conserva sin relacionar.
+  foreign key (compra_id, familia_id) references public.tickets (id, familia_id) on delete set null (compra_id)
 );
+create index on public.tickets (compra_id);
 create index on public.tickets (familia_id, fecha_compra desc);
 
 -- Funciones --------------------------------------------------------------------

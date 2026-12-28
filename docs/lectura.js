@@ -1,5 +1,5 @@
 // Lee el texto de la foto en el propio móvil (Tesseract) y saca de él los datos del ticket. Gratis y sin enviar la foto a nadie.
-import { fechaDicha, interpretarVoz } from './logica.js';
+import { fechaDicha, hablaDeDevolucion, interpretarVoz, quitarDevolucion } from './logica.js';
 
 const RUTA = new URL('vendor/ocr/', import.meta.url).href;
 // Sin avances durante este tiempo (ms), se da por fallida la lectura y se rellena a mano.
@@ -89,19 +89,23 @@ export async function limpiarFoto(foto, { lado = 1800, suave = 2 } = {}) {
   return c;
 }
 
-async function leerTexto(foto, suave, avance) {
+async function leerTexto(foto, suave, avance, modo = '4') {
   const w = await vigilar(ESPERA.cargar, null, abrirLector);
   const limpia = await limpiarFoto(foto, { suave });
+  await w.setParameters({ tessedit_pageseg_mode: modo });
   return (await vigilar(ESPERA.leer, avance, () => w.recognize(limpia, { rotateAuto: true }))).data.text;
 }
 
-/** Lee el ticket y, si falta la fecha o el importe, lo intenta otra vez con menos suavizado para rellenar huecos. */
-export async function leerTicket(foto, hoy, avance) {
-  const uno = datosDelTicket(await leerTexto(foto, 2, avance), hoy);
+/** Lee el ticket y, si falta la fecha o el importe, lo intenta de otras maneras para rellenar huecos. */
+export async function leerTicket(foto, hoy, avance, devolucion) {
+  const uno = datosDelTicket(await leerTexto(foto, 2, avance), hoy, devolucion);
   if (uno.fecha_compra && uno.importe !== null) return uno;
-  let dos;
-  try { dos = datosDelTicket(await leerTexto(foto, 1, avance), hoy); } catch (e) { console.warn(e); cerrarLector(); return uno; }
-  for (const k of Object.keys(dos)) if (uno[k] === null || uno[k] === '' || uno[k].length === 0) uno[k] = dos[k];
+  try {
+    const dos = datosDelTicket(await leerTexto(foto, 1, avance), hoy, devolucion);
+    for (const k of Object.keys(dos)) if (uno[k] === null || uno[k] === undefined || uno[k] === '' || uno[k].length === 0) uno[k] = dos[k];
+    // Leer el papel como un solo bloque (6) recupera a veces la columna de precios, pero falla más en lo demás: solo el importe.
+    if (uno.importe === null) uno.importe = datosDelTicket(await leerTexto(foto, 2, avance, '6'), hoy, uno.devolucion).importe;
+  } catch (e) { console.warn(e); cerrarLector(); }
   return uno;
 }
 
@@ -115,13 +119,18 @@ function fechaValida(d, m, a, hoy) {
   return a >= 2000 && !Number.isNaN(x.getTime()) && x.toISOString().slice(0, 10) === f && f <= hoy ? f : null;
 }
 
-export function fechaDelTicket(texto, hoy) {
+/** Un ticket de devolución lo dice; uno de compra solo habla de plazos o condiciones para devolver. */
+export const pareceDevolucion = (texto) => llano(texto).split('\n').some((l) => (/\b(DEVOLUCION|REEMBOLSO|DEVUELTO|REEMBOLSADO|RECTIFICATIVA)\b/.test(l) || /\b(TICKET|FACTURA|VALE) DE ABONO\b/.test(l))
+  && !/HASTA|PLAZO|\bDIAS?\b|CAMBIO|\bPARA\b|\bSIN\b|\bNO\b|\bLA DEVOL|\bSU DEVOL|POLITICA|CONDICION|ADMIT|ACEPT|PRESENT|ANTES|DERECHO/.test(l));
+
+export function fechaDelTicket(texto, hoy, devolucion = false) {
   const candidatas = [];
   for (const l of llano(texto).split('\n')) {
     let puntos = 0;
-    if (/FECHA|COMPRA/.test(l)) puntos += 2;
+    if (/FECHA/.test(l) || (devolucion ? /DEVOLUCION/ : /COMPRA/).test(l)) puntos += 2;
+    if (devolucion && /COMPRA|ORIGINAL|VENTA/.test(l)) puntos -= 7;
     if (/\b\d{1,2}[:.]\d{2}\b/.test(l.replace(/\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}/, ''))) puntos += 1; // va con la hora
-    if (/CADUC|DEVOL|CAMBIO|HASTA|VALID|PLAZO|VENC|GARANT|NACIM/.test(l)) puntos -= 5;
+    if (/CADUC|CAMBIO|HASTA|VALID|PLAZO|VENC|GARANT|NACIM/.test(l) || (!devolucion && /DEVOL/.test(l))) puntos -= 5;
     const poner = (f) => f && candidatas.push([puntos, f]);
     for (const m of l.matchAll(/(?<![\d/.-])(\d{1,2}) ?[/.-] ?(\d{1,2}) ?[/.-] ?(\d{4}|\d{2})(?![\d/-])/g)) poner(fechaValida(+m[1], +m[2], +m[3], hoy));
     for (const m of l.matchAll(/(?<!\d)(20\d{2})[/.-](\d{1,2})[/.-](\d{1,2})(?!\d)/g)) poner(fechaValida(+m[3], +m[2], +m[1], hoy));
@@ -140,16 +149,19 @@ const TIENDAS = ['Mercadona', 'Carrefour', 'Lidl', 'Aldi', 'Consum', 'Eroski', '
   'Sephora', 'Douglas', 'Toys R Us', 'Juguettos', 'Drim', 'Game', 'Casa del Libro', 'Norauto', 'Feu Vert', 'Kiwoko', 'Tiendanimal', 'Milar', 'Euronics', 'Tien21', 'Expert', 'Cash Converters', 'Dia', 'Repsol', 'Cepsa'];
 const SOLO_CONSUMO = /^(Mercadona|Consum|Aldi|Dia|Repsol|Cepsa)$/;
 
-const NO_ARTICULO = /TOTAL|IVA|I\.V\.A|BASE|CUOTA|CAMBIO|ENTREGAD|EFECTIVO|TARJETA|VISA|MASTER|IMPORTE|PAGAR|PAGADO|A PAGAR|DESCUENTO|DTO|AHORRO|REDONDEO|FECHA|TEL|CIF|NIF|EUROS?$|OPERACION|SALDO|PUNTOS|BOLSA/;
+const NO_ARTICULO = /TOTAL|IVA|I\.V\.A|BASE|CUOTA|CAMBIO|ENTREGAD|EFECTIVO|TARJETA|VISA|MASTER|IMPORTE|PAGAR|PAGADO|A PAGAR|DESCUENTO|DTO|AHORRO|REDONDEO|FECHA|TEL|CIF|NIF|EUROS?$|OPERACION|SALDO|PUNTOS|BOLSA|DEVOL|DEVUELT|REEMBOL|ORIGINAL/;
 
 /** Datos que se pueden sacar del texto impreso. Lo que no se encuentra queda vacío. */
-export function datosDelTicket(texto, hoy) {
+export function datosDelTicket(texto, hoy, forzarDevolucion = false) {
   const lineas = texto.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const L = lineas.map(llano);
   const todo = L.join('\n');
   const junto = todo.replace(/ /g, '');
 
-  const totales = L.flatMap((l) => (/TOTAL|A PAGAR|IMPORTE/.test(l) && !/SUB ?TOTAL|IVA|BASE|AHORR|DESC|ARTIC/.test(l) ? precios(l) : []));
+  const sumar = (re) => L.flatMap((l) => (re.test(l) && !/SUB ?TOTAL|IVA|BASE|AHORR|DESC|ARTIC|ORIGINAL/.test(l) ? precios(l) : []));
+  let totales = sumar(/TOTAL|A PAGAR|IMPORTE/);
+  const devolucion = forzarDevolucion || pareceDevolucion(texto) || (totales.length > 0 && Math.max(...totales) < 0);
+  if (devolucion) totales = (totales.length ? totales : sumar(/DEVUELT|DEVOLVER|DEVOLUCION|REEMBOLS/)).map(Math.abs);
   const importe = totales.length ? Math.max(...totales) : null;
 
   const marca = todo.match(/\b(VISA|MASTERCARD|MASTER CARD|MAESTRO|AMEX|AMERICAN EXPRESS)\b/)?.[1];
@@ -173,21 +185,25 @@ export function datosDelTicket(texto, hoy) {
   });
 
   return {
-    fecha_compra: fechaDelTicket(texto, hoy), importe,
-    forma_pago: conTarjeta ? 'tarjeta' : enEfectivo ? 'efectivo' : null,
+    fecha_compra: fechaDelTicket(texto, hoy, devolucion), importe,
+    forma_pago: conTarjeta ? 'tarjeta' : devolucion && /\bVALE\b|TARJETA (REGALO|ABONO)/.test(todo) ? 'vale' : enEfectivo ? 'efectivo' : null,
     tipo_tarjeta: conTarjeta ? [nombreMarca, clase && (clase.startsWith('DEB') ? 'débito' : 'crédito')].filter(Boolean).join(' ').replace(/^./, (c) => c.toUpperCase()) : '',
     comercio: conocida?.replace('Media Markt', 'MediaMarkt') || cabecera || '',
     articulos: articulos.slice(0, 60),
+    // El día de la compra, si el ticket de devolución lo pone: ayuda a encontrar la compra.
+    ...(devolucion && { devolucion: true, fecha_original: fechaDelTicket(lineas.filter((l, i) => /COMPRA|ORIGINAL|VENTA/.test(L[i])).join('\n'), hoy) }),
   };
 }
 
 /** Une lo leído y lo dicho: manda la voz, salvo en la fecha, que manda el ticket. */
 export function unir(leido, voz, hoy) {
-  const v = interpretarVoz(voz);
+  const v = interpretarVoz(leido.devolucion ? quitarDevolucion(voz) : voz);
+  if (leido.devolucion && /\bvale\b|tarjeta regalo/i.test(voz)) { v.forma_pago = 'vale'; v.tipo_tarjeta = ''; }
   const primero = leido.articulos[0] || '';
   const comercio = v.comercio || leido.comercio;
   const forma_pago = v.forma_pago || leido.forma_pago;
   return {
+    ...(leido.devolucion && { tipo: 'devolucion', dicho: v.producto, fecha_original: leido.fecha_original || null }),
     producto: v.producto || (primero && primero[0].toUpperCase() + primero.slice(1)),
     articulos: leido.articulos,
     comercio,
@@ -201,9 +217,10 @@ export function unir(leido, voz, hoy) {
 }
 
 /** avance(0..1) informa de la lectura. sinLeer indica que la foto no se ha podido leer. */
-export async function analizar(foto, voz, hoy, avance) {
+export async function analizar(foto, voz, hoy, avance, devolucion = false) {
+  devolucion ||= hablaDeDevolucion(voz);
   let sinLeer = false;
-  let leido = { articulos: [], fecha_compra: null, importe: null, forma_pago: null, tipo_tarjeta: '', comercio: '' };
-  try { leido = await leerTicket(foto, hoy, avance); } catch (e) { console.warn('Sin lectura', e); cerrarLector(); sinLeer = true; }
+  let leido = { articulos: [], fecha_compra: null, importe: null, forma_pago: null, tipo_tarjeta: '', comercio: '', devolucion };
+  try { leido = await leerTicket(foto, hoy, avance, devolucion); } catch (e) { console.warn('Sin lectura', e); cerrarLector(); sinLeer = true; }
   return { ...unir(leido, voz, hoy), sinLeer };
 }

@@ -35,13 +35,17 @@ La lectura automática acierta con fotos nítidas y falla con las borrosas o arr
 
 Si no se indica la garantía, se aplica la ley española (art. 120 del RDL 1/2007): 3 años para productos nuevos comprados desde el 1-1-2022 (antes, 2), 2 años para contenido digital y 1 año, el mínimo, para segunda mano. Es para compras de particulares a un comercio.
 
+## Devoluciones
+
+El ticket de devolución se guarda como otro ticket, con su foto, su fecha y el importe reembolsado, y queda unido al de la compra. Se puede añadir desde la ficha de la compra («Añadir ticket de devolución») o con el botón normal: si el ticket o la voz dicen que es una devolución, la app propone la compra a la que pertenece. Se marca qué artículos se devolvieron; el resto de la compra conserva su garantía hasta que se devuelve todo. Si se borra la compra, sus devoluciones se quedan sin relacionar.
+
 ## Búsqueda
 
 Con una frase, hablando o escribiendo: «búscame un suéter comprado en Navidad desde 2026», «la mirilla electrónica que no sé cuándo compré». Busca en el producto, en todos los artículos leídos del ticket, en la tienda y en lo que se dijo al guardarlo. Primero salen los que coinciden y después los relacionados.
 
 ## Excel
 
-«Descargar todo en Excel» guarda en el dispositivo un archivo con todos los tickets y sus fotos, en cualquier momento. En ordenador y Android va a la carpeta Descargas; en iPhone y iPad se elige «Guardar en Archivos». Es una copia de ese momento: no se actualiza sola.
+«Descargar todo en Excel» guarda en el dispositivo un archivo con todos los tickets y sus fotos, en cualquier momento. En ordenador y Android va a la carpeta Descargas; en iPhone y iPad se elige «Guardar en Archivos». Es una copia de ese momento: no se actualiza sola. Las devoluciones van en su propia fila, con el importe en negativo y el número del ticket de compra.
 
 ## Límites
 
@@ -51,5 +55,5 @@ Con una frase, hablando o escribiendo: «búscame un suéter comprado en Navidad
 
 ## Pruebas (con Deno)
 
-    deno test --no-check --allow-read pruebas/logica_test.js pruebas/busqueda_test.js pruebas/lectura_test.js
+    deno test --no-check --allow-read pruebas/logica_test.js pruebas/busqueda_test.js pruebas/lectura_test.js pruebas/devoluciones_test.js
     deno test --no-check -A pruebas/permisos_test.js

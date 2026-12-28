@@ -62,6 +62,18 @@ Deno.test({ name: 'permisos entre familias', sanitizeResources: false, sanitizeO
   await falla(() => como(0, `select * from tickets`));
   await falla(() => como(0, `select * from familias`));
 
+  // Devoluciones: solo de una compra de la misma familia; al borrar la compra se conservan
+  const devolver = (n, f, id, compra, tipo = 'devolucion') => como(n, `insert into tickets (id, familia_id, tipo, compra_id, producto, categoria, comercio, fecha_compra, forma_pago, tiene_garantia, garantia_meses, garantia_origen, foto_ruta)
+    values ($1, $2, $4, $3, 'Lavadora', 'sin_garantia', 'Tienda', '2026-01-05', 'vale', false, 0, 'ninguna', 'f/d.jpg')`, [id, f, compra, tipo]);
+  await devolver(2, fa.id, U(9), U(7));
+  await falla(() => devolver(3, fc.id, U(8), U(7)));
+  await falla(() => devolver(1, fa.id, U(8), null, 'compra'));
+  await nuevo(1, fa.id, U(6));
+  await como(1, `update tickets set compra_id = $1 where id = $2`, [U(6), U(9)]);
+  await como(1, `delete from tickets where id = $1`, [U(6)]);
+  igual((await como(1, `select compra_id, familia_id from tickets where id = $1`, [U(9)])), [{ compra_id: null, familia_id: fa.id }]);
+  await como(1, `delete from tickets where id = $1`, [U(9)]);
+
   // Fotos
   await como(1, `insert into storage.objects (bucket_id, name) values ('tickets', $1)`, [`${fa.id}/1.jpg`]);
   await falla(() => como(3, `insert into storage.objects (bucket_id, name) values ('tickets', $1)`, [`${fa.id}/2.jpg`]));

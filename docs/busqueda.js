@@ -1,6 +1,6 @@
 // Búsqueda de tickets a partir de una frase normal, dicha o escrita.
 // interpretarBusqueda() saca los criterios (qué, cuándo, cómo se pagó) y buscar() los aplica.
-import { estadoGarantia, fechaES } from './logica.js';
+import { esDevolucion, estadoGarantia, fechaES } from './logica.js';
 
 const limpiar = (s) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 
@@ -104,9 +104,11 @@ export function interpretarBusqueda(frase, hoy) {
   else if (/\b(con|por) (la |mi )?tarjeta\b/.test(t)) forma_pago = 'tarjeta';
   else if (/\btarjeta\b/.test(t)) t = t.replace(/\btarjeta\b/, 'tarjetas_');
   const en_garantia = /\b(en|con|tenga|tiene|tienen) garantia\b/.test(t) && !/\bsin garantia\b/.test(t);
+  const devueltos = /\b(devuelt|devolu|devolvi|reembols)/.test(t);
+  if (devueltos) t = t.replace(/\b(me han |hemos |he |han )?(devuelt|devolu|devolvi|reembols)\w*/g, ' ');
   const palabras = (t.match(/[a-z0-9_]+/g) || []).filter((p) => p === 'tarjetas_' || !VACIAS.has(raiz(p))).map((p) => p.replace('tarjetas_', 'tarjeta'));
   const relacionados = PARECIDOS.filter((g) => g.some((x) => palabras.map(raiz).includes(raiz(x)))).flat();
-  return { principales: palabras.length ? [palabras.join(' ')] : [], relacionados, periodos, comercio: '', forma_pago, en_garantia };
+  return { principales: palabras.length ? [palabras.join(' ')] : [], relacionados, periodos, comercio: '', forma_pago, en_garantia, devueltos };
 }
 
 /** Iguales salvo una letra cambiada, de más o de menos: errores del dictado o de la lectura. */
@@ -127,6 +129,7 @@ export function buscar(tickets, c, hoy) {
   const relacionados = [];
   for (const t of tickets) {
     if (c.en_garantia && !['ok', 'pronto'].includes(estadoGarantia(t, hoy).clase)) continue;
+    if (c.devueltos && !esDevolucion(t) && !t.devoluciones?.length) continue;
     const texto = raices([t.producto, ...(t.articulos || []), t.comercio, t.tipo_tarjeta || '', t.transcripcion || ''].join(' '));
     const comercio = raices(t.comercio);
     const detalles = (!c.periodos.length || c.periodos.some((p) => t.fecha_compra >= p.desde && t.fecha_compra <= p.hasta))
@@ -142,7 +145,45 @@ export function buscar(tickets, c, hoy) {
     else if (frases.length && (parte > 0 || parecido)) relacionados.push([Math.max(parte, parecido ? 0.6 : 0) + (detalles ? 1 : 0), t]);
   }
   const orden = (l) => l.sort((x, y) => y[0] - x[0] || y[1].fecha_compra.localeCompare(x[1].fecha_compra)).map((x) => x[1]);
-  return { encontrados: orden(encontrados), relacionados: orden(relacionados) };
+  const r = { encontrados: orden(encontrados), relacionados: orden(relacionados) };
+  // Una compra trae sus devoluciones, y una devolución su compra.
+  const pareja = r.encontrados.flatMap((t) => [t.compra, ...(t.devoluciones || [])]).filter((t) => t && !r.encontrados.includes(t));
+  r.relacionados = [...new Set([...pareja, ...r.relacionados])];
+  return r;
+}
+
+/** Parecido (0 a 1) entre dos artículos escritos de forma distinta: «bufanda» y «bufanda lana gris». */
+export function parecidoArticulo(a, b) {
+  const [x, y] = [a, b].map((s) => [...new Set(raices(s))].filter((p) => p.length > 2 && !/^\d+$/.test(p) && !VACIAS.has(p)));
+  if (!x.length || !y.length) return 0;
+  const [corto, largo] = x.length <= y.length ? [x, y] : [y, x];
+  return corto.filter((p) => casa(p, largo)).length / corto.length;
+}
+export const mismoArticulo = (a, b) => parecidoArticulo(a, b) >= 0.6;
+
+/** El mismo tipo de cosa con otro nombre: «suéter» y «jersey punto». */
+export const articuloPariente = (a, b) => PARECIDOS.some((g) => [a, b].every((s) => g.some((x) => raices(x).every((p) => raices(s).includes(p)))));
+
+/** Los artículos de una compra. El nombre que se le dio solo se añade si no es uno de los leídos. */
+export function articulosDe(t) {
+  const l = t.articulos || [];
+  return !t.producto || l.some((a) => mismoArticulo(a, t.producto) || articuloPariente(a, t.producto)) ? l : [t.producto, ...l];
+}
+
+/** Compras ordenadas de más a menos probable para una devolución; segura indica si la primera se puede proponer. */
+export function comprasPosibles(dev, tickets) {
+  const suyos = [dev.dicho ?? dev.producto, ...(dev.articulos || [])].filter(Boolean);
+  const tienda = raices(dev.comercio || '');
+  const l = tickets.filter((t) => !esDevolucion(t) && t.id !== dev.id && (!dev.fecha_compra || t.fecha_compra <= dev.fecha_compra)).map((t) => {
+    const otra = raices(t.comercio);
+    let p = 0;
+    if (tienda.length && (tienda.every((x) => casa(x, otra)) || otra.every((x) => casa(x, tienda)))) p += 2;
+    if (suyos.some((s) => [t.producto, ...(t.articulos || [])].some((a) => mismoArticulo(s, a)))) p += 3;
+    if (dev.fecha_original && dev.fecha_original === t.fecha_compra) p += 3;
+    if (t.devoluciones?.some((d) => d.devuelto_todo && d.id !== dev.id)) p -= 3;
+    return [p, t];
+  }).sort((a, b) => b[0] - a[0] || b[1].fecha_compra.localeCompare(a[1].fecha_compra));
+  return { compras: l.map((x) => x[1]), segura: l[0]?.[0] >= 3 };
 }
 
 /** Explica cómo se ha entendido la petición. */
@@ -155,5 +196,6 @@ export function describir(c) {
     p.length > 1 && `en ${p.length} periodos, desde el ${fechaES(p.map((x) => x.desde).sort()[0])}`,
     c.forma_pago && (c.forma_pago === 'tarjeta' ? 'con tarjeta' : 'en efectivo'),
     c.en_garantia && 'en garantía',
+    c.devueltos && 'devoluciones',
   ].filter(Boolean).join(', ');
 }

@@ -8,6 +8,29 @@ export const CATEGORIAS = {
 };
 
 export const PAGOS = { tarjeta: 'Tarjeta', efectivo: 'Efectivo' };
+export const REEMBOLSOS = { ...PAGOS, vale: 'Vale de la tienda' };
+
+// Una devolución es otro ticket: tipo 'devolucion', compra_id apunta al de compra, fecha_compra es el día en que
+// se devolvió, importe lo reembolsado y devuelto_todo indica que ya no queda nada de esa compra.
+export const esDevolucion = (t) => t.tipo === 'devolucion';
+export const euros = (n) => (n === null || n === undefined ? '' : `${Number(n).toFixed(2).replace('.', ',')} €`);
+
+/** Enlaza en memoria cada compra con sus devoluciones (t.devoluciones) y cada devolución con su compra (t.compra). */
+export function relacionar(tickets) {
+  const por = new Map(tickets.map((t) => [t.id, t]));
+  for (const t of tickets) if (!esDevolucion(t)) t.devoluciones = [];
+  for (const t of tickets) {
+    if (!esDevolucion(t)) continue;
+    t.compra = por.get(t.compra_id) || null;
+    t.compra?.devoluciones?.push(t);
+  }
+  for (const t of tickets) t.devoluciones?.sort((a, b) => a.fecha_compra.localeCompare(b.fecha_compra));
+  return tickets;
+}
+
+/** La devolución con la que se terminó de devolver la compra, si la hay. */
+export const devueltaDelTodo = (t) => t.devoluciones?.find((d) => d.devuelto_todo) || null;
+export const reembolsado = (t) => Math.round((t.devoluciones || []).reduce((s, d) => s + Number(d.importe || 0), 0) * 100) / 100;
 
 /** Suma meses a una fecha AAAA-MM-DD sin saltar de mes (31 ene + 1 mes = 28/29 feb). */
 export function sumarMeses(fecha, meses) {
@@ -62,6 +85,9 @@ export function textoMeses(m) {
 }
 
 export function estadoGarantia(t, hoy) {
+  if (esDevolucion(t)) return { clase: 'no', texto: t.compra ? `Comprado el ${fechaES(t.compra.fecha_compra)}` : 'Sin relacionar' };
+  const fin = devueltaDelTodo(t);
+  if (fin) return { clase: 'no', texto: `Devuelto el ${fechaES(fin.fecha_compra)}` };
   if (!t.tiene_garantia || !t.garantia_hasta) return { clase: 'no', texto: 'Sin garantía' };
   const dias = Math.round((Date.parse(t.garantia_hasta) - Date.parse(hoy)) / 864e5);
   if (dias < 0) return { clase: 'fin', texto: 'Garantía terminada' };
@@ -105,6 +131,20 @@ export function fechaDicha(texto, hoy) {
   const f = `${m[3] || (dia > hoy.slice(5) ? anio - 1 : anio)}-${dia}`;
   const d = new Date(`${f}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === f && f <= hoy ? f : null;
+}
+
+const DEVOLVER = /(devuelt[oa]s?|devuelv[oe]n?|devolvi(?:mos|o)?|devolvemos|devolucion(?:es)?|reembols\w*)/;
+const sinTildes = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').normalize('NFC');
+/** ¿Se está hablando de una devolución? */
+export const hablaDeDevolucion = (texto) => new RegExp(`\\b${DEVOLVER.source}\\b`).test(sinTildes(texto.toLowerCase()));
+
+/** «He devuelto el suéter…» o «Me han devuelto 20 euros de la bufanda…» → lo que va detrás, que es el artículo. */
+export function quitarDevolucion(texto) {
+  const m = sinTildes(texto).match(new RegExp(`^.*?\\b${DEVOLVER.source}\\b`, 'i'));
+  if (!m) return texto;
+  return texto.normalize('NFC').slice(m[0].length)
+    .replace(/^\s*(?:el dinero|el importe|[\d.,]+\s*(?:€|euros?)(?:\s+(?:con|y)\s+\d+)?)/i, '')
+    .replace(/^\s*(?:del|de)(?=\s)/i, '').trim();
 }
 
 /** Saca los datos de lo que se ha dicho. Lo que no se menciona queda vacío. */
