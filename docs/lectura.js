@@ -2,7 +2,29 @@
 import { fechaDicha, interpretarVoz } from './logica.js';
 
 const RUTA = new URL('vendor/ocr/', import.meta.url).href;
+// Sin avances durante este tiempo (ms), se da por fallida la lectura y se rellena a mano.
+export const ESPERA = { cargar: 90000, leer: 45000 };
 let lector;
+let trabajo = null; // el actual: se le avisa de cada avance
+
+/** Ejecuta una tarea del lector y la abandona si deja de avanzar. */
+async function vigilar(ms, avance, tarea) {
+  let reloj;
+  const parado = new Promise((_, mal) => {
+    trabajo = (m) => {
+      clearTimeout(reloj);
+      reloj = setTimeout(() => mal(new Error('El lector no responde')), ms);
+      if (m?.status === 'recognizing text') avance?.(m.progress);
+    };
+    trabajo();
+  });
+  try { return await Promise.race([tarea(), parado]); } finally { clearTimeout(reloj); trabajo = null; }
+}
+
+function cerrarLector() {
+  lector?.then((w) => w.terminate()).catch(() => {});
+  lector = null;
+}
 function abrirLector() {
   lector ??= (async () => {
     if (!globalThis.Tesseract) {
@@ -14,7 +36,7 @@ function abrirLector() {
         document.head.append(s);
       });
     }
-    const w = await globalThis.Tesseract.createWorker('spa', 1, { workerPath: `${RUTA}worker.min.js`, corePath: RUTA.slice(0, -1), langPath: RUTA.slice(0, -1), workerBlobURL: false });
+    const w = await globalThis.Tesseract.createWorker('spa', 1, { workerPath: `${RUTA}worker.min.js`, corePath: RUTA.slice(0, -1), langPath: RUTA.slice(0, -1), workerBlobURL: false, logger: (m) => trabajo?.(m) });
     // 4: una columna con líneas de distinto tamaño; fue lo que mejor leyó tickets en las pruebas.
     await w.setParameters({ tessedit_pageseg_mode: '4', preserve_interword_spaces: '1', user_defined_dpi: '200' });
     return w;
@@ -67,16 +89,18 @@ export async function limpiarFoto(foto, { lado = 1800, suave = 2 } = {}) {
   return c;
 }
 
-async function leerTexto(foto, suave) {
-  const w = await abrirLector();
-  return (await w.recognize(await limpiarFoto(foto, { suave }), { rotateAuto: true })).data.text;
+async function leerTexto(foto, suave, avance) {
+  const w = await vigilar(ESPERA.cargar, null, abrirLector);
+  const limpia = await limpiarFoto(foto, { suave });
+  return (await vigilar(ESPERA.leer, avance, () => w.recognize(limpia, { rotateAuto: true }))).data.text;
 }
 
 /** Lee el ticket y, si falta la fecha o el importe, lo intenta otra vez con menos suavizado para rellenar huecos. */
-export async function leerTicket(foto, hoy) {
-  const uno = datosDelTicket(await leerTexto(foto, 2), hoy);
+export async function leerTicket(foto, hoy, avance) {
+  const uno = datosDelTicket(await leerTexto(foto, 2, avance), hoy);
   if (uno.fecha_compra && uno.importe !== null) return uno;
-  const dos = datosDelTicket(await leerTexto(foto, 1), hoy);
+  let dos;
+  try { dos = datosDelTicket(await leerTexto(foto, 1, avance), hoy); } catch (e) { console.warn(e); cerrarLector(); return uno; }
   for (const k of Object.keys(dos)) if (uno[k] === null || uno[k] === '' || uno[k].length === 0) uno[k] = dos[k];
   return uno;
 }
@@ -176,8 +200,10 @@ export function unir(leido, voz, hoy) {
   };
 }
 
-export async function analizar(foto, voz, hoy) {
+/** avance(0..1) informa de la lectura. sinLeer indica que la foto no se ha podido leer. */
+export async function analizar(foto, voz, hoy, avance) {
+  let sinLeer = false;
   let leido = { articulos: [], fecha_compra: null, importe: null, forma_pago: null, tipo_tarjeta: '', comercio: '' };
-  try { leido = await leerTicket(foto, hoy); } catch (e) { console.warn('Sin lectura', e); }
-  return unir(leido, voz, hoy);
+  try { leido = await leerTicket(foto, hoy, avance); } catch (e) { console.warn('Sin lectura', e); cerrarLector(); sinLeer = true; }
+  return { ...unir(leido, voz, hoy), sinLeer };
 }

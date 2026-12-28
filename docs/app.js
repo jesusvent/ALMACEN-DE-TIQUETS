@@ -243,10 +243,12 @@ function verNuevo(foto, vozPrevia = '') {
     boton('Continuar', async (e) => {
       const b = e.currentTarget;
       const mio = turno;
-      await ocupar(b, 'Leyendo el ticket… (unos segundos)', async () => {
+      await ocupar(b, 'Preparando la lectura…', async () => {
         const dicho = await voz.leer();
-        const r = await analizar(foto, dicho, hoyLocal());
-        if (mio === turno) verFicha({ ...r, transcripcion: dicho }, foto);
+        const { sinLeer, ...r } = await analizar(foto, dicho, hoyLocal(), (p) => { b.textContent = `Leyendo el ticket… ${Math.round(p * 100)} %`; });
+        if (mio !== turno) return;
+        verFicha({ ...r, transcripcion: dicho }, foto);
+        if (sinLeer) avisar('No he podido leer la foto. Completa los datos a mano o hablando.');
       });
     }, 'p'),
     boton('Cancelar', verLista));
