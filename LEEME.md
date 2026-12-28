@@ -39,6 +39,10 @@ Si no se indica la garantía, se aplica la ley española (art. 120 del RDL 1/200
 
 El ticket de devolución se guarda como otro ticket, con su foto, su fecha y el importe reembolsado, y queda unido al de la compra. Se puede añadir desde la ficha de la compra («Añadir ticket de devolución») o con el botón normal: si el ticket o la voz dicen que es una devolución, la app propone la compra a la que pertenece. Se marca qué artículos se devolvieron; el resto de la compra conserva su garantía hasta que se devuelve todo. Si se borra la compra, sus devoluciones se quedan sin relacionar.
 
+## Quién sube cada ticket
+
+En cada ticket y en cada devolución consta el nombre de quien lo subió: el que dio al entrar en la familia o, en el modo de prueba, el que se pide al guardar el primero. No se puede cambiar después, aunque otra persona corrija el ticket, y se conserva si esa persona sale de la familia. Se puede buscar: «qué ha comprado Luis».
+
 ## Búsqueda
 
 Con una frase, hablando o escribiendo: «búscame un suéter comprado en Navidad desde 2026», «la mirilla electrónica que no sé cuándo compré». Busca en el producto, en todos los artículos leídos del ticket, en la tienda y en lo que se dijo al guardarlo. Primero salen los que coinciden y después los relacionados.

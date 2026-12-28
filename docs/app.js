@@ -81,6 +81,7 @@ async function verLista() {
   if (mio !== turno) return;
 
   const hoy = hoyLocal();
+  const nombres = [...new Set(tickets.map((t) => t.subido_por).filter(Boolean))];
   const zona = h('div');
   let criterios = null; // los de la última frase completa; null mientras se escribe
   const plano = (x) => x.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
@@ -89,7 +90,7 @@ async function verLista() {
     return h('li', {}, h('button', { type: 'button', onclick: () => verFicha(t) },
       h('strong', {}, esDevolucion(t) ? `Devolución: ${t.producto}` : t.producto),
       h('span', { className: 'num' }, t.importe != null ? `${esDevolucion(t) ? '−' : ''}${euros(t.importe)}` : ''),
-      h('span', { className: 'suave' }, `${t.comercio}, ${fechaES(t.fecha_compra)}`),
+      h('span', { className: 'suave' }, `${t.comercio}, ${fechaES(t.fecha_compra)}${t.subido_por ? `, ${t.subido_por}` : ''}`),
       h('span', { className: `suave num ${e.clase}` }, e.texto),
       t.devoluciones?.length > 0 && !devueltaDelTodo(t) && h('span', { className: 'suave parte' }, `Devuelto en parte: ${t.devoluciones.map((d) => `${d.producto} (${fechaES(d.fecha_compra)})`).join('; ')}`)));
   };
@@ -106,11 +107,11 @@ async function verLista() {
     if (!tickets.length) nodos = [texto('Todavía no hay tickets. Haz una foto al primero y cuenta de qué es.')];
     else if (!frase) nodos = base.length ? grupo('', base) : [texto(filtro.value === 'garantia' ? 'No hay tickets en garantía.' : 'No hay ninguna devolución.')];
     else {
-      const c = criterios || interpretarBusqueda(frase, hoy);
+      const c = criterios || interpretarBusqueda(frase, hoy, nombres);
       const r = buscar(base, c, hoy);
       if (!criterios) { // mientras se escribe, también valen las palabras a medias
         const a = plano(frase);
-        const medias = base.filter((t) => !r.encontrados.includes(t) && plano([t.producto, ...(t.articulos || []), t.comercio, t.tipo_tarjeta || '', fechaES(t.fecha_compra)].join(' ')).includes(a));
+        const medias = base.filter((t) => !r.encontrados.includes(t) && plano([t.producto, ...(t.articulos || []), t.comercio, t.tipo_tarjeta || '', t.subido_por || '', fechaES(t.fecha_compra)].join(' ')).includes(a));
         r.encontrados.push(...medias);
         r.relacionados = r.relacionados.filter((t) => !medias.includes(t));
       }
@@ -123,7 +124,7 @@ async function verLista() {
   };
   const lanzar = () => {
     const frase = entrada.value.trim();
-    criterios = frase ? interpretarBusqueda(frase, hoy) : null;
+    criterios = frase ? interpretarBusqueda(frase, hoy, nombres) : null;
     pintar();
   };
   const entrada = h('input', { type: 'search', enterKeyHint: 'search', placeholder: 'Suéter comprado en Navidad', oninput: () => { criterios = null; pintar(); } });
@@ -274,6 +275,20 @@ function fotoDe(t, fotoNueva) {
   }
   return img;
 }
+const quienSubio = (t) => h('p', { className: 'quien' }, t.subido_por ? `Subido por ${t.subido_por}` : 'No consta quién lo subió');
+/** Al guardar el primer ticket en el modo de prueba se pregunta el nombre. En una familia ya se dio al entrar. */
+function preguntarNombre(fotoNueva) {
+  if (enNube || !fotoNueva || datos.nombre()) return { nodo: null, listo: () => true };
+  const campo = h('input', { maxLength: 40, placeholder: 'Mamá, Luis…', autocomplete: 'off' });
+  return {
+    nodo: h('label', {}, 'Tu nombre (constará en los tickets que subas)', campo),
+    listo() {
+      const n = campo.value.trim();
+      if (n) datos.ponerNombre(n); else { avisar('Escribe tu nombre, para saber quién sube el ticket.'); campo.focus(); }
+      return Boolean(n);
+    },
+  };
+}
 const botonBorrar = (t) => boton('Borrar ticket', (e) => {
   const queda = t.devoluciones?.length ? ' Sus tickets de devolución se conservan, pero sin relacionar.' : '';
   if (confirm(`¿Borrar «${t.producto}» y su foto? No se puede deshacer.${queda}`)) {
@@ -285,6 +300,7 @@ function verFicha(t, fotoNueva = null) {
   if (esDevolucion(t)) { verDevolucion(t, fotoNueva); return; }
   pantalla('');
   const img = fotoDe(t, fotoNueva);
+  const nombre = preguntarNombre(fotoNueva);
   const c = {
     producto: h('input', { value: t.producto || '', maxLength: 200 }),
     articulos: h('textarea', { rows: 2, value: (t.articulos || []).join(', '), placeholder: 'Separados por comas' }),
@@ -330,6 +346,7 @@ function verFicha(t, fotoNueva = null) {
     if (base.fecha_compra > hoyLocal()) { avisar('La fecha de compra no puede ser futura.'); return; }
     if (base.importe !== null && !(base.importe >= 0 && base.importe < 1e8)) { avisar('Revisa el importe.'); return; }
     if (base.garantia_indicada_meses !== null && !(Number.isInteger(base.garantia_indicada_meses) && base.garantia_indicada_meses >= 0 && base.garantia_indicada_meses <= 600)) { avisar('Revisa los meses de garantía.'); return; }
+    if (!nombre.listo()) return;
     const { aviso: _aviso, ...garantia } = g;
     await ocupar(guardar, 'Guardando…', async () => {
       await datos.guardar({ id: t.id || crypto.randomUUID(), tipo: 'compra', compra_id: null, devuelto_todo: false, ...base, ...garantia, transcripcion: t.transcripcion || null }, fotoNueva);
@@ -343,9 +360,10 @@ function verFicha(t, fotoNueva = null) {
   h('div', { className: 'dos' }, h('label', {}, 'Tipo de producto', c.categoria), h('label', {}, 'Meses de garantía', c.garantia)),
   resumen);
   const guardar = h('button', { className: 'b p' }, fotoNueva ? 'Guardar ticket' : 'Guardar cambios');
-  form.append(guardar);
+  form.append(...[nombre.nodo, guardar].filter(Boolean));
   vista.append(...[h('h2', {}, fotoNueva ? 'Comprueba los datos' : 'Ticket'), img, faltan,
     fotoNueva && h('p', { className: 'suave' }, 'La lectura automática puede fallar: compara la fecha y el importe con la foto.'),
+    !fotoNueva && quienSubio(t),
     !fotoNueva && zonaDevoluciones(t),
     fotoNueva && boton('Completar hablando', () => verNuevo(fotoNueva, t.transcripcion)), form,
     !t.devoluciones?.length && boton('Es el ticket de una devolución', () => verDevolucion({ ...t, tipo: 'devolucion', sinRevisar: true }, fotoNueva)),
@@ -362,7 +380,7 @@ function zonaDevoluciones(t) {
     l.length > 0 && h('h3', {}, devueltaDelTodo(t) ? 'Compra devuelta' : 'Devuelto en parte'),
     l.length > 0 && h('ul', { className: 'lista' }, l.map((d) => h('li', {}, h('button', { type: 'button', onclick: () => verFicha(d) },
       h('strong', {}, d.producto), h('span', { className: 'num' }, euros(d.importe)),
-      h('span', { className: 'suave' }, `Devuelto el ${fechaES(d.fecha_compra)}`), h('span', { className: 'suave num' }, 'Ver ticket'))))),
+      h('span', { className: 'suave' }, `Devuelto el ${fechaES(d.fecha_compra)}${d.subido_por ? `, ${d.subido_por}` : ''}`), h('span', { className: 'suave num' }, 'Ver ticket'))))),
     l.length > 0 && h('p', { className: 'suave' }, `Reembolsado ${euros(reembolsado(t))}${t.importe != null ? ` de ${euros(t.importe)}` : ''}.`),
     !devueltaDelTodo(t) && elegirFoto('foto-devolucion', 'Añadir ticket de devolución', (foto) => verNuevo(foto, '', t)));
 }
@@ -395,6 +413,7 @@ async function verDevolucion(t, fotoNueva = null) {
   };
   c.compra.value = elegida?.id || '';
   c.forma.value = t.forma_pago || '';
+  const nombre = preguntarNombre(fotoNueva);
   let todoAMano = !nueva; // si no se ha tocado, se marca solo cuando lo reembolsado cubre toda la compra
   const zonaArticulos = h('fieldset', {});
   const cajaTarjeta = h('label', {}, 'Tarjeta donde se devuelve', c.tarjeta);
@@ -455,6 +474,7 @@ async function verDevolucion(t, fotoNueva = null) {
     if (d.fecha_compra > hoyLocal()) { avisar('La fecha de la devolución no puede ser futura.'); return; }
     if (compra && d.fecha_compra < compra.fecha_compra) { avisar('La devolución no puede ser anterior a la compra. Revisa la fecha.'); return; }
     if (d.importe === null || !(d.importe >= 0 && d.importe < 1e8)) { avisar('Revisa el importe reembolsado.'); return; }
+    if (!nombre.listo()) return;
     await ocupar(guardar, 'Guardando…', async () => {
       await datos.guardar({
         id: t.id || crypto.randomUUID(), tipo: 'devolucion', compra_id: compra?.id || null, devuelto_todo: Boolean(compra && c.todo.checked),
@@ -467,9 +487,10 @@ async function verDevolucion(t, fotoNueva = null) {
   } },
   h('label', {}, 'Compra a la que pertenece', c.compra), resumen, zonaArticulos,
   h('div', { className: 'dos' }, h('label', {}, 'Fecha de devolución', c.fecha), h('label', {}, 'Reembolso (€)', c.importe)),
-  cajaTodo, h('label', {}, 'Tienda', c.comercio), h('label', {}, 'Cómo te lo han devuelto', c.forma), cajaTarjeta, guardar);
+  cajaTodo, h('label', {}, 'Tienda', c.comercio), h('label', {}, 'Cómo te lo han devuelto', c.forma), cajaTarjeta, nombre.nodo || '', guardar);
 
   vista.replaceChildren(...[h('h2', {}, fotoNueva ? 'Comprueba la devolución' : 'Devolución'), fotoDe(t, fotoNueva),
+    !fotoNueva && quienSubio(t),
     nueva && h('p', { className: 'suave' }, `${elegida && !fijada ? 'He buscado la compra a la que pertenece: comprueba que es esa. ' : ''}Compara la fecha y el importe con la foto.`),
     !nueva && fijada && boton('Ver el ticket de compra', () => verFicha(fijada)),
     fotoNueva && boton('Completar hablando', () => verNuevo(fotoNueva, t.transcripcion, fijada)), form,
@@ -508,7 +529,15 @@ function verAcceso() {
 async function verFamilia() {
   pantalla('familia', h('p', { className: 'suave' }, 'Cargando…'));
   if (!enNube) {
-    vista.replaceChildren(h('h2', {}, 'Familia'), h('p', {}, 'En el modo de prueba no hay grupos familiares. Al conectar la app con su servidor, cada familia entrará con su código y verá solo sus tickets.'));
+    const quien = h('input', { value: datos.nombre(), required: true, maxLength: 40, placeholder: 'Mamá, Luis…', autocomplete: 'off' });
+    vista.replaceChildren(h('h2', {}, 'Familia'),
+      h('form', { onsubmit: (e) => {
+        e.preventDefault();
+        if (!quien.value.trim()) return;
+        datos.ponerNombre(quien.value.trim());
+        avisar('Nombre guardado. Constará en los tickets que subas desde ahora.');
+      } }, h('label', {}, 'Tu nombre en este dispositivo', quien), h('button', { className: 'b' }, 'Guardar nombre')),
+      h('p', {}, 'En el modo de prueba no hay grupos familiares. Al conectar la app con su servidor, cada familia entrará con su código y verá solo sus tickets.'));
     return;
   }
   const mio = turno;

@@ -1,5 +1,5 @@
 // Guarda la aplicación (no los datos) para que abra sin conexión.
-const CACHE = 'tickets-v7';
+const CACHE = 'tickets-v8';
 const FICHEROS = ['./', 'index.html', 'estilos.css', 'app.js', 'instalar.js', 'datos.js', 'logica.js', 'busqueda.js', 'lectura.js', 'voz.js', 'excel.js', 'config.js',
   'manifest.webmanifest', 'iconos/192.png', 'vendor/supabase.js', 'vendor/exceljs.min.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FICHEROS)).then(() => self.skipWaiting())));

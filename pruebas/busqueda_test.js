@@ -12,6 +12,16 @@ const T = [
   t('Cámara de fotos', '2024-02-02', { forma_pago: 'efectivo', tiene_garantia: true, garantia_hasta: '2027-02-02' }),
   t('Lavadora', '2026-03-10', { comercio: 'MediaMarkt', tiene_garantia: true, garantia_hasta: '2029-03-10' }),
 ];
+Deno.test('quién lo subió', () => {
+  const l = [t('Taladro', '2026-07-02', { subido_por: 'Luis' }), t('Colonia', '2026-07-03', { subido_por: 'Mamá' }), t('Sofá', '2026-02-03', { subido_por: 'Julio' }), t('Mesa', '2026-07-09')];
+  const q = (f) => buscar(l, interpretarBusqueda(f, HOY, ['Luis', 'Mamá', 'Julio']), HOY).encontrados.map((x) => x.producto);
+  igual(q('qué ha comprado Luis'), ['Taladro']);
+  igual(q('la colonia de mamá'), ['Colonia']);
+  igual(q('tickets subidos por Julio'), ['Sofá']);
+  igual(q('comprado en julio'), ['Mesa', 'Colonia', 'Taladro']);
+  igual(q('comprado por Luis en julio de 2026'), ['Taladro']);
+  igual(q('luisa'), []);
+});
 const b = (frase) => { const r = buscar(T, interpretarBusqueda(frase, HOY), HOY); return [r.encontrados.map((x) => x.producto), r.relacionados.map((x) => x.producto)]; };
 
 Deno.test('suéter en Navidad desde 2026', () => {

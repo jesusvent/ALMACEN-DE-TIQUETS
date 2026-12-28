@@ -22,13 +22,16 @@ function almacenLocal() {
     });
   };
   return {
+    // En el modo de prueba no hay familia: el nombre se pregunta una vez y se recuerda en el dispositivo.
+    nombre: () => localStorage.getItem('nombre') || '',
+    ponerNombre: (n) => localStorage.setItem('nombre', n),
     async listar() {
       const t = await op('readonly', (s) => s.getAll());
       return t.sort((a, b) => b.fecha_compra.localeCompare(a.fecha_compra));
     },
     async guardar(t, foto) {
       const previo = foto ? null : await op('readonly', (s) => s.get(t.id));
-      await op('readwrite', (s) => s.put({ ...t, foto: foto ?? previo?.foto }));
+      await op('readwrite', (s) => s.put({ ...t, foto: foto ?? previo?.foto, subido_por: foto ? this.nombre() : previo?.subido_por ?? null }));
     },
     async borrar(t) {
       const suyas = (await op('readonly', (s) => s.getAll())).filter((d) => d.compra_id === t.id);

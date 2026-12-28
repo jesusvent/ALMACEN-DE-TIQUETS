@@ -29,6 +29,7 @@ create table public.tickets (
   id uuid primary key,
   familia_id uuid not null references public.familias(id) on delete cascade,
   creado_por uuid default auth.uid() references auth.users(id) on delete set null,
+  subido_por text, -- nombre de quien lo subió; lo pone el servidor y se conserva aunque esa persona salga de la familia
   creado_en timestamptz not null default now(),
   -- Una devolución es otro ticket: fecha_compra es el día en que se devolvió e importe lo reembolsado.
   tipo text not null default 'compra' check (tipo in ('compra','devolucion')),
@@ -67,6 +68,20 @@ $$ select familia_id from public.miembros where user_id = auth.uid() $$;
 create function public.soy_admin() returns boolean
 language sql stable security definer set search_path = '' as
 $$ select exists (select 1 from public.miembros where user_id = auth.uid() and rol = 'admin') $$;
+
+-- Quién subió cada ticket lo decide el servidor, y al cambiar el ticket no se puede alterar.
+create function public.anotar_quien() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    new.subido_por := (select nombre from public.miembros where user_id = auth.uid());
+  else
+    new.subido_por := old.subido_por;
+    if new.creado_por is not null then new.creado_por := old.creado_por; end if; -- queda vacío si se borra el usuario
+  end if;
+  return new;
+end $$;
+create trigger anotar_quien before insert or update on public.tickets for each row execute function public.anotar_quien();
 
 create function public.crear_familia(p_nombre text, p_persona text) returns void
 language plpgsql security definer set search_path = '' as $$

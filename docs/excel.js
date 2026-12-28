@@ -20,7 +20,7 @@ export async function crearExcel(tickets, leerFoto, ExcelJS) {
   h.columns = [
     ['Nº', 6], ['Tipo', 13], ['Fecha', 13], ['Producto', 34], ['Artículos del ticket', 40], ['Tienda', 24], ['Importe (€)', 13], ['Forma de pago', 15],
     ['Tipo de tarjeta', 20], ['Garantía', 10], ['Duración', 13], ['Garantía hasta', 16], ['Origen de la garantía', 21],
-    ['Tipo de producto', 22], ['Devuelto', 12], ['Qué se devolvió y cuándo', 38], ['Reembolsado (€)', 16], ['Ticket relacionado', 24], ['Foto del ticket', 24],
+    ['Tipo de producto', 22], ['Devuelto', 12], ['Qué se devolvió y cuándo', 38], ['Reembolsado (€)', 16], ['Ticket relacionado', 24], ['Subido por', 18], ['Foto del ticket', 24],
   ].map(([header, width]) => ({ header, width }));
   const cab = h.getRow(1);
   cab.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -41,19 +41,19 @@ export async function crearExcel(tickets, leerFoto, ExcelJS) {
       conGarantia ? fecha(t.garantia_hasta) : null, conGarantia ? origen[t.garantia_origen] : '', dev ? '' : CATEGORIAS[t.categoria],
       dev ? '' : fin ? 'Todo' : suyas.length ? 'En parte' : 'No', suyas.map((d) => `${fechaES(d.fecha_compra)}: ${d.producto} (${euros(d.importe)})`).join('\n'),
       suyas.length ? reembolsado(t) : null,
-      dev ? (t.compra ? `Compra nº ${numero.get(t.compra.id)}, del ${fechaES(t.compra.fecha_compra)}` : 'Sin relacionar') : suyas.map((d) => `Devolución nº ${numero.get(d.id)}`).join('\n')]);
+      dev ? (t.compra ? `Compra nº ${numero.get(t.compra.id)}, del ${fechaES(t.compra.fecha_compra)}` : 'Sin relacionar') : suyas.map((d) => `Devolución nº ${numero.get(d.id)}`).join('\n'), t.subido_por || '']);
     fila.height = 150;
     fila.alignment = { vertical: 'top', wrapText: true };
     fila.getCell(3).numFmt = fila.getCell(12).numFmt = 'dd/mm/yyyy';
     fila.getCell(7).numFmt = fila.getCell(17).numFmt = '#,##0.00';
     const foto = await leerFoto(t).catch(() => null);
-    if (!foto) { sinFoto++; fila.getCell(19).value = 'Foto no disponible'; continue; }
+    if (!foto) { sinFoto++; fila.getCell(20).value = 'Foto no disponible'; continue; }
     const escala = Math.min(160 / foto.ancho, 190 / foto.alto);
     h.addImage(libro.addImage({ buffer: foto.datos, extension: 'jpeg' }), {
-      tl: { col: 18.05, row: fila.number - 1 + 0.03 },
+      tl: { col: 19.05, row: fila.number - 1 + 0.03 },
       ext: { width: foto.ancho * escala, height: foto.alto * escala }, editAs: 'oneCell',
     });
   }
-  h.autoFilter = { from: 'A1', to: 'R1' };
+  h.autoFilter = { from: 'A1', to: 'S1' };
   return { datos: await libro.xlsx.writeBuffer(), sinFoto };
 }

@@ -96,9 +96,25 @@ const PARECIDOS = [
   ['impresora', 'toner', 'cartucho'],
 ];
 
-export function interpretarBusqueda(frase, hoy) {
-  const { periodos, resto } = sacarFechas(limpiar(frase), hoy);
-  let t = resto;
+/** Si la frase nombra a alguien de la familia («qué ha comprado Luis»), lo separa del resto. */
+function sacarPersona(t, nombres) {
+  for (const nombre of [...nombres].sort((a, b) => b.length - a.length)) {
+    const n = limpiar(nombre).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (!n) continue;
+    // Julio, Abril o Reyes también son fechas: solo son personas detrás de «por», «compró»…
+    const esFecha = EPOCAS.some(([re]) => re.test(limpiar(nombre)));
+    const re = new RegExp(`(?<![a-z0-9])((?:por|compro|comprado|subio|subido|devolvio|devuelto)\\s+)${esFecha ? '' : '?'}(?:(?:mi|la|el)\\s+)?${n}(?![a-z0-9])`);
+    const m = t.match(re);
+    if (m) return { persona: nombre, resto: t.replace(m[0], /^devol|^devuel/.test(m[1] || '') ? ' devuelto ' : ' ') };
+  }
+  return { persona: '', resto: t };
+}
+
+/** nombres: los de las personas que han subido tickets. */
+export function interpretarBusqueda(frase, hoy, nombres = []) {
+  const { persona, resto: sinPersona } = sacarPersona(limpiar(frase), nombres);
+  const { periodos, resto } = sacarFechas(sinPersona, hoy);
+  let t = resto.replace(/\b(subid[oa]s?|subio)\b/g, ' ');
   let forma_pago = null;
   if (/\b(en|con) (efectivo|metalico)\b/.test(t)) { forma_pago = 'efectivo'; t = t.replace(/\b(efectivo|metalico)\b/, ' '); }
   else if (/\b(con|por) (la |mi )?tarjeta\b/.test(t)) forma_pago = 'tarjeta';
@@ -108,7 +124,7 @@ export function interpretarBusqueda(frase, hoy) {
   if (devueltos) t = t.replace(/\b(me han |hemos |he |han )?(devuelt|devolu|devolvi|reembols)\w*/g, ' ');
   const palabras = (t.match(/[a-z0-9_]+/g) || []).filter((p) => p === 'tarjetas_' || !VACIAS.has(raiz(p))).map((p) => p.replace('tarjetas_', 'tarjeta'));
   const relacionados = PARECIDOS.filter((g) => g.some((x) => palabras.map(raiz).includes(raiz(x)))).flat();
-  return { principales: palabras.length ? [palabras.join(' ')] : [], relacionados, periodos, comercio: '', forma_pago, en_garantia, devueltos };
+  return { principales: palabras.length ? [palabras.join(' ')] : [], relacionados, periodos, comercio: '', forma_pago, en_garantia, devueltos, persona };
 }
 
 /** Iguales salvo una letra cambiada, de más o de menos: errores del dictado o de la lectura. */
@@ -129,6 +145,7 @@ export function buscar(tickets, c, hoy) {
   const relacionados = [];
   for (const t of tickets) {
     if (c.en_garantia && !['ok', 'pronto'].includes(estadoGarantia(t, hoy).clase)) continue;
+    if (c.persona && limpiar(t.subido_por || '') !== limpiar(c.persona)) continue;
     if (c.devueltos && !esDevolucion(t) && !t.devoluciones?.length) continue;
     const texto = raices([t.producto, ...(t.articulos || []), t.comercio, t.tipo_tarjeta || '', t.transcripcion || ''].join(' '));
     const comercio = raices(t.comercio);
@@ -197,5 +214,6 @@ export function describir(c) {
     c.forma_pago && (c.forma_pago === 'tarjeta' ? 'con tarjeta' : 'en efectivo'),
     c.en_garantia && 'en garantía',
     c.devueltos && 'devoluciones',
+    c.persona && `subido por ${c.persona}`,
   ].filter(Boolean).join(', ');
 }

@@ -62,6 +62,17 @@ Deno.test({ name: 'permisos entre familias', sanitizeResources: false, sanitizeO
   await falla(() => como(0, `select * from tickets`));
   await falla(() => como(0, `select * from familias`));
 
+  // Quién lo subió: lo pone el servidor y nadie lo cambia
+  const quien = async (id) => (await como(1, `select subido_por, creado_por from tickets where id = $1`, [id]))[0];
+  igual(await quien(U(7)), { subido_por: 'Ana', creado_por: U(1) });
+  await como(2, `update tickets set producto = 'Lavadora 9 kg', subido_por = 'Beto', creado_por = '${U(2)}' where id = $1`, [U(7)]);
+  igual(await quien(U(7)), { subido_por: 'Ana', creado_por: U(1) });
+  await nuevo(2, fa.id, U(5));
+  igual((await quien(U(5))).subido_por, 'Beto');
+  await db.query(`update tickets set creado_por = null where id = $1`, [U(5)]);
+  igual(await quien(U(5)), { subido_por: 'Beto', creado_por: null });
+  await como(1, `delete from tickets where id = $1`, [U(5)]);
+
   // Devoluciones: solo de una compra de la misma familia; al borrar la compra se conservan
   const devolver = (n, f, id, compra, tipo = 'devolucion') => como(n, `insert into tickets (id, familia_id, tipo, compra_id, producto, categoria, comercio, fecha_compra, forma_pago, tiene_garantia, garantia_meses, garantia_origen, foto_ruta)
     values ($1, $2, $4, $3, 'Lavadora', 'sin_garantia', 'Tienda', '2026-01-05', 'vale', false, 0, 'ninguna', 'f/d.jpg')`, [id, f, compra, tipo]);
