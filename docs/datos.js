@@ -1,6 +1,5 @@
 // Dos almacenes con las mismas funciones: el del dispositivo (modo de prueba) y el de la familia (Supabase).
 import { SUPABASE_URL, SUPABASE_CLAVE_PUBLICA } from './config.js';
-import { interpretarVoz } from './logica.js';
 
 export const enNube = Boolean(SUPABASE_URL && SUPABASE_CLAVE_PUBLICA);
 
@@ -33,16 +32,14 @@ function almacenLocal() {
     },
     borrar: (t) => op('readwrite', (s) => s.delete(t.id)),
     foto: async (t) => (await op('readonly', (s) => s.get(t.id))).foto,
-    analizar: async (_foto, voz) => interpretarVoz(voz),
   };
 }
 
 // --- En la nube, compartido por la familia -----------------------------------
 const TRADUCCION = [
-  [/token has expired|invalid.*(otp|token)/i, 'El código no es correcto o ha caducado.'],
-  [/rate limit|security purposes/i, 'Demasiados intentos. Espera un minuto y vuelve a probar.'],
-  [/failed to fetch|network|load failed/i, 'No hay conexión a internet.'],
-  [/duplicate key/i, 'Ese correo ya está invitado.'],
+  [/rate limit/i, 'Demasiados intentos. Espera un rato y vuelve a probar.'],
+  [/anonymous sign-ins are disabled/i, 'Falta activar las sesiones anónimas en Supabase (ver LEEME.md).'],
+  [/failed to fetch|network|load failed/i, 'No hay conexión con el servidor. Si lleváis tiempo sin usar la app, puede estar en pausa.'],
   [/row-level security/i, 'No tienes permiso para hacer eso.'],
 ];
 export function mensajeError(e) {
@@ -55,25 +52,23 @@ function almacenNube() {
   const ok = ({ data, error }) => { if (error) throw error; return data; };
   const fotos = () => sb.storage.from('tickets');
   let familiaId = null;
+  // Cada dispositivo usa una sesión anónima, sin correo ni contraseña; lo que da acceso es el código.
+  const conSesion = async () => {
+    if (!(await sb.auth.getSession()).data.session) ok(await sb.auth.signInAnonymously());
+  };
   return {
     sesion: async () => (await sb.auth.getSession()).data.session,
-    pedirCodigo: async (email) => ok(await sb.auth.signInWithOtp({ email })),
-    entrar: async (email, token) => ok(await sb.auth.verifyOtp({ email, token, type: 'email' })),
-    async cerrar() { familiaId = null; await sb.auth.signOut({ scope: 'local' }); },
     async familia() {
-      const f = ok(await sb.from('familias').select('id,nombre').maybeSingle());
+      const f = ok(await sb.from('familias').select('id,nombre,codigo').maybeSingle());
       familiaId = f?.id ?? null;
       return f;
     },
-    miembros: async () => ok(await sb.from('miembros').select('user_id,correo,rol').order('unido_en')),
-    invitados: async () => ok(await sb.from('invitaciones').select('id,correo').order('creada_en')),
-    invitar: async (correo) => ok(await sb.from('invitaciones').insert({ familia_id: familiaId, correo: correo.trim().toLowerCase() })),
-    anularInvitacion: async (id) => ok(await sb.from('invitaciones').delete().eq('id', id)),
-    crearFamilia: async (nombre) => ok(await sb.rpc('crear_familia', { p_nombre: nombre })),
-    misInvitaciones: async () => ok(await sb.rpc('mis_invitaciones')),
-    aceptar: async (id) => ok(await sb.rpc('aceptar_invitacion', { p_id: id })),
+    miembros: async () => ok(await sb.from('miembros').select('user_id,nombre,rol').order('unido_en')),
+    async crearFamilia(nombre, persona) { await conSesion(); ok(await sb.rpc('crear_familia', { p_nombre: nombre, p_persona: persona })); },
+    async entrar(codigo, persona) { await conSesion(); ok(await sb.rpc('entrar_en_familia', { p_codigo: codigo, p_persona: persona })); },
     salir: async () => ok(await sb.rpc('salir_de_familia')),
     quitar: async (id) => ok(await sb.rpc('quitar_miembro', { p_user: id })),
+    cambiarCodigo: async () => ok(await sb.rpc('cambiar_codigo')),
     async listar() {
       const todo = [];
       for (let i = 0; ; i += 1000) {
@@ -94,24 +89,7 @@ function almacenNube() {
       await fotos().remove([t.foto_ruta]);
     },
     foto: async (t) => ok(await fotos().download(t.foto_ruta)),
-    async analizar(foto, voz, hoy) {
-      const { data, error } = await sb.functions.invoke('analizar-ticket', { body: { imagen: await aBase64(foto), voz, hoy } });
-      if (error) {
-        const cuerpo = await error.context?.json?.().catch(() => null);
-        throw new Error(cuerpo?.error || 'No se ha podido leer el ticket. Inténtalo otra vez.');
-      }
-      return data;
-    },
   };
-}
-
-function aBase64(blob) {
-  return new Promise((ok, mal) => {
-    const l = new FileReader();
-    l.onload = () => ok(l.result.split(',')[1]);
-    l.onerror = () => mal(l.error);
-    l.readAsDataURL(blob);
-  });
 }
 
 export const datos = enNube ? almacenNube() : almacenLocal();

@@ -1,4 +1,0 @@
-project_id = "almacen-tickets"
-
-[functions.analizar-ticket]
-verify_jwt = false # la función comprueba la sesión por sí misma (getUser)

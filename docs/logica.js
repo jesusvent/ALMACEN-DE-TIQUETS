@@ -90,7 +90,24 @@ export function camposQueFaltan(t) {
 
 const NUM = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12, dieciocho: 18, veinticuatro: 24 };
 
-/** Interpretación sencilla de la voz, solo para el modo de prueba (sin inteligencia artificial). */
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/** Fecha dicha de viva voz: «hoy», «ayer», «el 10 de marzo», «el 10 de marzo de 2025». */
+export function fechaDicha(texto, hoy) {
+  const t = texto.toLowerCase();
+  if (/\bhoy\b/.test(t)) return hoy;
+  if (/\bayer\b/.test(t)) return new Date(Date.parse(hoy) - 864e5).toISOString().slice(0, 10);
+  const m = t.match(new RegExp(`\\b(\\d{1,2}|uno|primero) de (${MESES.join('|')})(?: del? (?:año )?(\\d{4}))?`));
+  if (!m) return null;
+  const p = (n) => String(n).padStart(2, '0');
+  const dia = `${p(MESES.indexOf(m[2]) + 1)}-${p(Number(m[1]) || 1)}`;
+  const anio = Number(hoy.slice(0, 4));
+  const f = `${m[3] || (dia > hoy.slice(5) ? anio - 1 : anio)}-${dia}`;
+  const d = new Date(`${f}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === f && f <= hoy ? f : null;
+}
+
+/** Saca los datos de lo que se ha dicho. Lo que no se menciona queda vacío. */
 export function interpretarVoz(texto) {
   const t = texto.toLowerCase().normalize('NFC');
   const r = { producto: '', comercio: '', forma_pago: null, tipo_tarjeta: '', garantia_indicada_meses: null, categoria: 'bien_nuevo', fecha_compra: null, importe: null };
@@ -111,6 +128,7 @@ export function interpretarVoz(texto) {
     if (n) r.garantia_indicada_meses = g[2].startsWith('a') ? n * 12 : n;
   }
   if (/segunda mano|reacondicionad/.test(t)) r.categoria = 'segunda_mano';
+  else if (/\b(comida|cena|desayuno|supermercado|restaurante|gasolina|gasoil|combustible|peluquería|entradas|farmacia)\b/.test(t)) r.categoria = 'sin_garantia';
 
   const corte = '(?=,|\\.|$|\\s+(?:con|pagad[oa]s?|y|tiene|sin|por|el|de)\\s)';
   const com = texto.match(new RegExp(`\\b(?:en|del)\\s+(?!efectivo|metálico)(?:el\\s+|la\\s+)?(.+?)${corte}`, 'i'));

@@ -9,8 +9,8 @@ const ERRORES = {
   network: 'El dictado necesita conexión a internet.',
 };
 
-/** Escucha hasta que se llame a parar(). alTexto recibe el texto acumulado, incluido lo provisional. */
-export function escuchar({ inicial = '', alTexto, alTerminar }) {
+/** Escucha hasta que se llame a parar() o, con unaFrase, hasta la primera pausa. alTexto recibe el texto acumulado, incluido lo provisional. */
+export function escuchar({ inicial = '', unaFrase = false, alTexto, alTerminar }) {
   let fijo = inicial.trim();
   let parado = false;
   let error = '';
@@ -38,7 +38,7 @@ export function escuchar({ inicial = '', alTexto, alTerminar }) {
   };
   r.onend = () => {
     if (pendiente) { fijo = unir(fijo, pendiente); pendiente = ''; }
-    if (!parado) { try { r.start(); return; } catch { /* no deja reiniciar: terminamos */ } }
+    if (!parado && !(unaFrase && fijo)) { try { r.start(); return; } catch { /* no deja reiniciar: terminamos */ } }
     alTerminar(fijo, error);
   };
   r.start();
